@@ -11,6 +11,8 @@ from ui_components import (
     IconManager
 )
 
+from km_analyzer import km_to_meters, meters_to_km
+
 class App:
     def __init__(self, root=None, build_ui=True):
         self.root = root or tk.Tk()
@@ -58,24 +60,12 @@ class App:
         if build_ui:
             self.show_second_screen()
 
-    # UTILS
     def km_to_meters(self, value):
-        try:
-            if isinstance(value, (int, float)):
-                return int(value)
-            if isinstance(value, str):
-                if '+' in value:
-                    km, m = map(int, value.split("+"))
-                    return km * 1000 + m
-                else:
-                    return int(value)
-            return 0
-        except:
-            return 0
+        return km_to_meters(value)
         
     def meters_to_km(self, value):
-        value = int(value)
-        return f"{value // 1000}+{value % 1000:03d}"
+        return meters_to_km(value)
+
     
     
     def add_logo(self, parent):
@@ -387,32 +377,36 @@ class App:
         """Запускает анализ ВСЕХ загруженных видео (прямых и обратных)"""
         import threading
         
-        videos_to_analyze = []
         
+        videos_to_analyze = []
+
         for road in self.roads:
             road_name = road["road_name"].get()
+
             if not road_name:
                 continue
-            
-            section = road["sections"][0]
-            
-            for video in section['forward_videos']:
-                if video:
-                    videos_to_analyze.append({
-                        "video": video,
-                        "direction": "forward",
-                        "road_name": road_name,
-                        "section": section
-                    })
-            
-            for video in section['reverse_videos']:
-                if video:
-                    videos_to_analyze.append({
-                        "video": video,
-                        "direction": "reverse",
-                        "road_name": road_name,
-                        "section": section
-                    })
+
+            # Перебираем ВСЕ участки дороги
+            for section in road["sections"]:
+
+                for video in section["forward_videos"]:
+                    if video:
+                        videos_to_analyze.append({
+                            "video": video,
+                            "direction": "forward",
+                            "road_name": road_name,
+                            "section": section
+                        })
+
+                for video in section["reverse_videos"]:
+                    if video:
+                        videos_to_analyze.append({
+                            "video": video,
+                            "direction": "reverse",
+                            "road_name": road_name,
+                            "section": section
+                        })
+
         
         if not videos_to_analyze:
             self.error_var.set("Нет видео для анализа. Добавьте видео прямого или обратного направления")
@@ -436,6 +430,11 @@ class App:
                 self.root.after(0, lambda v=video_name: self.error_var.set(f"Анализ видео: {v}..."))
                 
                 video_path = self.get_video_full_path(video_name)
+                print(f"Ищем видео: {video_name}")
+                print(f"Полный путь: {video_path}")
+                print(f"Файл существует: {os.path.exists(video_path) if video_path else False}")
+                print(f"Дорога: {item['road_name']}")
+                print(f"Участок: {section}")
                 if not video_path:
                     errors.append(f"{video_name}: файл не найден")
                     print(f"  [ОШИБКА] Файл не найден: {video_name}")
@@ -513,15 +512,19 @@ class App:
             self.video_paths = {}
         self.video_paths[video_name] = full_path
         
+    
     def get_video_direction(self, video_name):
         """Определяет направление видео (forward/reverse)"""
         for road in self.roads:
-            section = road["sections"][0]
-            if video_name in section['forward_videos']:
-                return "forward"
-            if video_name in section['reverse_videos']:
-                return "reverse"
-        return "forward"  # по умолчанию
+            for section in road["sections"]:
+                if video_name in section["forward_videos"]:
+                    return "forward"
+
+                if video_name in section["reverse_videos"]:
+                    return "reverse"
+
+        return "forward"
+
     
     def get_reports_directory(self):
         if getattr(sys, 'frozen', False):
@@ -1111,26 +1114,59 @@ class App:
         })
         self.refresh_table()
 
+    
+    def select_video_file(self):
+        """Выбирает видео и сохраняет его полный путь"""
+        path = filedialog.askopenfilename(
+            filetypes=[
+                ("Video files", "*.mp4 *.avi *.mov *.mkv"),
+                ("All files", "*.*")
+            ]
+        )
+
+        if not path:
+            return None
+
+        filename = os.path.basename(path)
+        self.store_video_path(filename, path)
+
+        return filename
+
+
         
+    
     def select_forward_video_for_row(self, section, row_index):
-        """Выбор видео прямого направления для конкретной строки"""
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            
-            # Сохраняем полный путь
-            self.store_video_path(filename, path)
-            
-            # Расширяем список до нужного индекса
+        filename = self.select_video_file()
+
+        if filename:
             while len(section['forward_videos']) <= row_index:
                 section['forward_videos'].append(None)
+
             section['forward_videos'][row_index] = filename
-            
-            # Убеждаемся, что список обратных видео имеет ту же длину
+
             while len(section['reverse_videos']) <= row_index:
                 section['reverse_videos'].append(None)
-            
+
             self.refresh_table()
+
+
+    def add_forward_video(self, section):
+        filename = self.select_video_file()
+
+        if filename:
+            section['forward_videos'].append(filename)
+            section['reverse_videos'].append(None)
+            self.refresh_table()
+
+
+    def select_forward_video(self, section):
+        filename = self.select_video_file()
+
+        if filename:
+            section['forward_videos'].append(filename)
+            section['reverse_videos'].append(None)
+            self.refresh_table()
+
 
     def delete_forward_video_for_row(self, section, row_index):
         """Удаление видео прямого направления для конкретной строки"""
@@ -1159,24 +1195,6 @@ class App:
             
             self.refresh_table()
 
-    def add_forward_video(self, section):
-        """Добавление нового видео прямого направления в конец списка"""
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            section['forward_videos'].append(filename)
-            section['reverse_videos'].append(None)
-            self.refresh_table()
-    
-    def select_forward_video(self, section):
-        """Выбор первого видео прямого направления"""
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            section['forward_videos'].append(filename)
-            # Добавляем соответствующее None для обратного направления
-            section['reverse_videos'].append(None)
-            self.refresh_table()
             
     def delete_forward_video(self, section, video_index):
         """Удаление видео прямого направления"""
@@ -1204,30 +1222,34 @@ class App:
             
             self.refresh_table()
     
-    def select_reverse_video(self, section):
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            section['reverse_videos'].append(filename)
-            self.refresh_table()
     
-    def add_reverse_video(self, section):
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            section['reverse_videos'].append(filename)
-            self.refresh_table()
-            
     def select_reverse_video_for_row(self, section, row_index):
-        """Выбор видео обратного направления для конкретной строки"""
-        path = filedialog.askopenfilename(filetypes=[("Video", "*.mp4 *.avi *.mov *.mkv")])
-        if path:
-            filename = os.path.basename(path)
-            # Расширяем список до нужного индекса, если необходимо
+        filename = self.select_video_file()
+
+        if filename:
             while len(section['reverse_videos']) <= row_index:
                 section['reverse_videos'].append(None)
+
             section['reverse_videos'][row_index] = filename
+
             self.refresh_table()
+
+
+    def select_reverse_video(self, section):
+        filename = self.select_video_file()
+
+        if filename:
+            section['reverse_videos'].append(filename)
+            self.refresh_table()
+
+
+    def add_reverse_video(self, section):
+        filename = self.select_video_file()
+
+        if filename:
+            section['reverse_videos'].append(filename)
+            self.refresh_table()
+
 
     def delete_reverse_video_for_row(self, section, row_index):
         """Удаление видео обратного направления для конкретной строки"""
@@ -2445,13 +2467,17 @@ class App:
         try:
             if not var or not other:
                 return
-            
-            # Если direction не передан, определяем по границам
+
             if direction is None:
                 direction = "reverse" if rs > re else "forward"
             
             cur = self.km_to_meters(var.get())
             oth = self.km_to_meters(other.get())
+
+            if cur is None or oth is None:
+                self.error_var.set("Некорректный формат километража")
+                return
+            
             new = cur + delta
             
             if direction == "reverse":
@@ -2498,10 +2524,13 @@ class App:
             
             cur = self.km_to_meters(var.get())
             oth = self.km_to_meters(other.get())
-            new = cur + delta
+
+            if cur is None or oth is None:
+                self.error_var.set("Некорректный формат километража")
+                return
             
-            # Для обратного направления: start от 3000 до 0, end от 3000 до 0
-            # Границы: max_val = rs (3000), min_val = re (0)
+            new = cur + delta
+
             max_val = max(rs, re)
             min_val = min(rs, re)
             
@@ -2549,6 +2578,10 @@ class App:
                 
                 start = self.km_to_meters(s_val)
                 end = self.km_to_meters(e_val)
+                
+                if start is None or end is None:
+                    self.error_var.set(f"Некорректный формат километража для {video}")
+                    return
                 
                 print(f"Сохранение: video={video}, direction={direction}")
                 print(f"  start={start}м ({s_val}), end={end}м ({e_val})")
